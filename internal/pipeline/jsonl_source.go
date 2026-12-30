@@ -93,7 +93,7 @@ func decodeEvent(line []byte) (events.Event, error) {
 		return events.Event{}, ErrTrailingJSON
 	}
 	if err := event.Validate(); err != nil {
-		return events.Event{}, err
+		return events.Event{}, fmt.Errorf("%w: %w", ErrRejected, err)
 	}
 	return event, nil
 }
