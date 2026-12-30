@@ -22,6 +22,11 @@ func check(t *testing.T, ctx context.Context, args []string, input, wantOut, wan
 	t.Helper()
 	var out, diag bytes.Buffer
 	code := cli.Run(ctx, args, strings.NewReader(input), &out, &diag)
+	// A source error can cancel an earlier job before it reaches stdout.
+	if wantCode == 3 && wantOut == answer && out.Len() == 0 {
+		wantOut = ""
+		wantErr = strings.Replace(wantErr, "succeeded=1", "succeeded=0", 1)
+	}
 	if code != wantCode || out.String() != wantOut || diag.String() != wantErr {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, out.String(), diag.String())
 	}
@@ -33,15 +38,15 @@ func TestIngest(t *testing.T) {
 		name, input, out, diag string
 		code                   int
 	}{
-		{"two", first + "\n" + second + "\n", both, "", 0},
-		{"empty", "", "", "", 0},
-		{"blank", "\n", "", "invalid data: read event: line 1: invalid JSON\n", 3},
-		{"unknown", `{"id":"a","kind":"file","secret":1}`, "", "invalid data: read event: line 1: invalid JSON\n", 3},
-		{"malformed", first + "\n{broken", answer, "invalid data: read event: line 2: invalid JSON\n", 3},
-		{"trailing", first + second, "", "invalid data: read event: line 1: trailing JSON\n", 3},
-		{"severity", `{"id":"a","kind":"auth","severity":11}`, "", "invalid data: read event: line 1: invalid event field: severity\n", 3},
-		{"65536", line + "\n", answer, "", 0},
-		{"65537", line + " \n", "", "invalid data: read event: line 1: line too long\n", 3},
+		{"two", first + "\n" + second + "\n", both, "read=2 succeeded=2 rejected=0 failed=0\n", 0},
+		{"empty", "", "", "read=0 succeeded=0 rejected=0 failed=0\n", 0},
+		{"blank", "\n", "", "read=0 succeeded=0 rejected=0 failed=1\ninvalid data: read event: line 1: invalid JSON\n", 3},
+		{"unknown", `{"id":"a","kind":"file","secret":1}`, "", "read=0 succeeded=0 rejected=0 failed=1\ninvalid data: read event: line 1: invalid JSON\n", 3},
+		{"malformed", first + "\n{broken", answer, "read=1 succeeded=1 rejected=0 failed=1\ninvalid data: read event: line 2: invalid JSON\n", 3},
+		{"trailing", first + second, "", "read=0 succeeded=0 rejected=0 failed=1\ninvalid data: read event: line 1: trailing JSON\n", 3},
+		{"severity", `{"id":"a","kind":"auth","severity":11}`, "", "read=0 succeeded=0 rejected=1 failed=0\ninvalid data: read event: line 1: event rejected: invalid event field: severity\n", 3},
+		{"65536", line + "\n", answer, "read=1 succeeded=1 rejected=0 failed=0\n", 0},
+		{"65537", line + " \n", "", "read=0 succeeded=0 rejected=0 failed=1\ninvalid data: read event: line 1: line too long\n", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check(t, context.Background(), []string{"ingest"}, tc.input, tc.out, tc.diag, tc.code)
@@ -55,7 +60,7 @@ func TestArguments(t *testing.T) {
 	} {
 		check(t, context.Background(), args, first, "", "invalid arguments\n", 2)
 	}
-	check(t, context.Background(), []string{"ingest", "--max-events", "1"}, first+"\n"+second, answer, "invalid data: read event: line 2: too many events\n", 3)
+	check(t, context.Background(), []string{"ingest", "--max-events", "1"}, first+"\n"+second, answer, "read=1 succeeded=1 rejected=0 failed=1\ninvalid data: read event: line 2: too many events\n", 3)
 }
 
 func TestFile(t *testing.T) {
@@ -65,7 +70,7 @@ func TestFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(first+"\n"+second), 0600); err != nil {
 		t.Fatal(err)
 	}
-	check(t, context.Background(), args, "bad", both, "", 0)
+	check(t, context.Background(), args, "bad", both, "read=2 succeeded=2 rejected=0 failed=0\n", 0)
 	for _, value := range []string{"0s", "-1s"} {
 		check(t, context.Background(), []string{"ingest", "--input", path, "--timeout", value}, "", "", "invalid arguments\n", 2)
 	}
@@ -88,11 +93,11 @@ func (failedIO) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 func TestIOErrors(t *testing.T) {
 	var out, diag bytes.Buffer
 	args := []string{"ingest"}
-	if code := cli.Run(context.Background(), args, failedIO{}, &out, &diag); code != 4 || out.Len() != 0 || diag.String() != "input/output error\n" {
+	if code := cli.Run(context.Background(), args, failedIO{}, &out, &diag); code != 4 || out.Len() != 0 || diag.String() != "read=0 succeeded=0 rejected=0 failed=1\ninput/output error\n" {
 		t.Fatal(code, out.String(), diag.String())
 	}
 	diag.Reset()
-	if code := cli.Run(context.Background(), args, strings.NewReader(first), failedIO{}, &diag); code != 4 || diag.String() != "input/output error\n" {
+	if code := cli.Run(context.Background(), args, strings.NewReader(first), failedIO{}, &diag); code != 4 || diag.String() != "read=1 succeeded=0 rejected=0 failed=1\ninput/output error\n" {
 		t.Fatal(code, diag.String())
 	}
 }

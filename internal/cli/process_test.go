@@ -17,7 +17,7 @@ func (testHandler) Handle(_ context.Context, e events.Event) (events.Decision, e
 func TestReplaceHandler(t *testing.T) {
 	var out bytes.Buffer
 	source := pipeline.NewSliceSource([]events.Event{{ID: "demo_2", Kind: "file", Severity: 7}})
-	if err := process(context.Background(), source, testHandler{}, &out); err != nil {
+	if _, err := pipeline.Process(context.Background(), source, testHandler{}, 2, 1, func(d events.Decision) error { return json.NewEncoder(&out).Encode(d) }); err != nil {
 		t.Fatal(err)
 	}
 	var got events.Decision
@@ -31,7 +31,7 @@ func TestReplaceHandler(t *testing.T) {
 }
 func TestEmptySource(t *testing.T) {
 	var out bytes.Buffer
-	if err := process(context.Background(), pipeline.NewSliceSource(nil), pipeline.RuleHandler{}, &out); err != nil || out.Len() != 0 {
+	if _, err := pipeline.Process(context.Background(), pipeline.NewSliceSource(nil), pipeline.RuleHandler{}, 2, 1, func(d events.Decision) error { return json.NewEncoder(&out).Encode(d) }); err != nil || out.Len() != 0 {
 		t.Fatalf("output %q, err %v", out.String(), err)
 	}
 }

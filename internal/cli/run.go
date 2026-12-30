@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -43,7 +44,10 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		in = file
 	}
 	source := pipeline.NewJSONLSource(in, cfg.MaxLineBytes, cfg.MaxEvents)
-	if err := process(ctx, source, pipeline.RuleHandler{}, out); err != nil {
+	enc := json.NewEncoder(out)
+	stats, err := pipeline.Process(ctx, source, pipeline.RuleHandler{}, cfg.Workers, cfg.Queue, func(d events.Decision) error { return enc.Encode(d) })
+	fmt.Fprintf(errOut, "read=%d succeeded=%d rejected=%d failed=%d\n", stats.Read, stats.Succeeded, stats.Rejected, stats.Failed)
+	if err != nil {
 		return failure(errOut, err)
 	}
 	return 0
