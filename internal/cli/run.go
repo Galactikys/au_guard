@@ -1,0 +1,67 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"example.org/auguard/internal/config"
+	"example.org/auguard/internal/events"
+	"example.org/auguard/internal/pipeline"
+)
+
+// Run handles one ingest command. Only decisions are written to out.
+func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
+	cfg := config.Default()
+	flags := flag.NewFlagSet("ingest", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	input := flags.String("input", "-", "JSONL file or - for stdin")
+	flags.IntVar(&cfg.Workers, "workers", cfg.Workers, "worker count")
+	flags.IntVar(&cfg.Queue, "queue", cfg.Queue, "queue capacity")
+	flags.IntVar(&cfg.MaxEvents, "max-events", cfg.MaxEvents, "maximum event count")
+	flags.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "command timeout")
+	if len(args) == 0 || args[0] != "ingest" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *input == "" || cfg.Validate() != nil {
+		fmt.Fprintln(errOut, "invalid arguments")
+		return 2
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return failure(errOut, err)
+	}
+	if *input != "-" {
+		file, err := os.Open(*input)
+		if err != nil {
+			fmt.Fprintln(errOut, "cannot open input")
+			return 4
+		}
+		defer file.Close()
+		in = file
+	}
+	source := pipeline.NewJSONLSource(in, cfg.MaxLineBytes, cfg.MaxEvents)
+	if err := process(ctx, source, pipeline.RuleHandler{}, out); err != nil {
+		return failure(errOut, err)
+	}
+	return 0
+}
+
+func failure(errOut io.Writer, err error) int {
+	switch {
+	case errors.Is(err, context.Canceled):
+		fmt.Fprintln(errOut, "canceled")
+		return 130
+	case errors.Is(err, context.DeadlineExceeded):
+		fmt.Fprintln(errOut, "deadline exceeded")
+		return 5
+	case errors.Is(err, events.ErrInvalidEvent), errors.Is(err, pipeline.ErrInvalidJSON), errors.Is(err, pipeline.ErrTrailingJSON), errors.Is(err, pipeline.ErrLineTooLong), errors.Is(err, pipeline.ErrTooManyEvents):
+		fmt.Fprintln(errOut, "invalid data:", err)
+		return 3
+	default:
+		fmt.Fprintln(errOut, "input/output error")
+		return 4
+	}
+}
