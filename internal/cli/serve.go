@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"example.org/auguard/internal/events"
+	"example.org/auguard/internal/httpapi"
+	"example.org/auguard/internal/pipeline"
+)
+
+type ruleService struct {
+	handler pipeline.RuleHandler
+}
+
+func (s *ruleService) Ingest(ctx context.Context, event events.Event) (events.Decision, error) {
+	return s.handler.Handle(ctx, event)
+}
+
+func (s *ruleService) Ping(ctx context.Context) error {
+	return ctx.Err()
+}
+
+func newHTTPServer(ctx context.Context, addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 2 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+}
+
+func serve(ctx context.Context, args []string, errOut io.Writer) int {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	addr := flags.String("addr", "127.0.0.1:8080", "local address")
+	limit := flags.Int("events-per-second", 0, "local POST limit, 0 disables it")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *limit < 0 {
+		fmt.Fprintln(errOut, "invalid arguments")
+		return 2
+	}
+	endpoint, err := netip.ParseAddrPort(*addr)
+	if err != nil || endpoint.Addr() != netip.MustParseAddr("127.0.0.1") {
+		fmt.Fprintln(errOut, "expected 127.0.0.1:port")
+		return 2
+	}
+	core := &ruleService{}
+	api := &httpapi.Server{
+		Ingestor: core, Readiness: core, EventsPerSecond: *limit,
+		Logger: slog.New(slog.NewJSONHandler(errOut, nil)),
+	}
+	srv := newHTTPServer(ctx, *addr, api.Handler())
+	listener, err := net.Listen("tcp4", srv.Addr)
+	if err != nil {
+		fmt.Fprintln(errOut, "cannot bind HTTP listener")
+		return 4
+	}
+	if err := serveHTTP(ctx, srv, listener); err != nil {
+		fmt.Fprintln(errOut, "HTTP server failed")
+		return 4
+	}
+	return 0
+}
+
+func serveHTTP(ctx context.Context, srv *http.Server, listener net.Listener) error {
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(listener) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := srv.Shutdown(shutdown)
+		if err != nil {
+			_ = srv.Close()
+		}
+		serveErr := <-done
+		if err != nil {
+			return err
+		}
+		if !errors.Is(serveErr, http.ErrServerClosed) {
+			return serveErr
+		}
+		return nil
+	}
+}

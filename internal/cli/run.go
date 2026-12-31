@@ -14,8 +14,11 @@ import (
 	"example.org/auguard/internal/pipeline"
 )
 
-// Run handles one ingest command. Only decisions are written to out.
+// Run dispatches a command. Only ingest decisions are written to out.
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
+	if len(args) > 0 && args[0] == "serve" {
+		return serve(ctx, args[1:], errOut)
+	}
 	cfg := config.Default()
 	flags := flag.NewFlagSet("ingest", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
