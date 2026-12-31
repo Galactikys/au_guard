@@ -48,6 +48,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	stats, err := pipeline.Process(ctx, source, pipeline.RuleHandler{}, cfg.Workers, cfg.Queue, func(d events.Decision) error { return enc.Encode(d) })
 	fmt.Fprintf(errOut, "read=%d succeeded=%d rejected=%d failed=%d\n", stats.Read, stats.Succeeded, stats.Rejected, stats.Failed)
 	if err != nil {
+		if ctx.Err() != nil && (errors.Is(err, os.ErrClosed) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			return failure(errOut, ctx.Err())
+		}
 		return failure(errOut, err)
 	}
 	return 0

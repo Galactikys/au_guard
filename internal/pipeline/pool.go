@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -204,6 +205,10 @@ func Process(parent context.Context, src EventSource, handler EventHandler, work
 		default:
 			cause = parent.Err()
 		}
+	}
+	// Closing an owned stream to unblock I/O is a consequence of cancellation.
+	if parent.Err() != nil && errors.Is(cause, os.ErrClosed) {
+		cause = parent.Err()
 	}
 	if cause != nil && !errors.Is(cause, ErrRejected) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
 		stats.Failed = 1

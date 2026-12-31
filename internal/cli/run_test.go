@@ -87,6 +87,50 @@ func TestContext(t *testing.T) {
 
 type failedIO struct{}
 
+type borrowedStream struct {
+	bytes.Buffer
+	closed bool
+}
+
+func (s *borrowedStream) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestBorrowedStreams(t *testing.T) {
+	for _, input := range []string{first, "{"} {
+		var in, out, diag borrowedStream
+		in.WriteString(input)
+		cli.Run(context.Background(), []string{"ingest"}, &in, &out, &diag)
+		if in.closed || out.closed || diag.closed {
+			t.Fatal("Run closed a borrowed stream")
+		}
+	}
+}
+
+type cancelReader struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (r cancelReader) Read([]byte) (int, error) {
+	r.cancel()
+	return 0, r.err
+}
+
+func TestCanceledRead(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{{os.ErrClosed, 130}, {io.ErrUnexpectedEOF, 4}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		code := cli.Run(ctx, []string{"ingest"}, cancelReader{cancel, tc.err}, io.Discard, io.Discard)
+		if code != tc.code {
+			t.Fatalf("%v: got %d, want %d", tc.err, code, tc.code)
+		}
+	}
+}
+
 func (failedIO) Read([]byte) (int, error)  { return 0, io.ErrUnexpectedEOF }
 func (failedIO) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
