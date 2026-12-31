@@ -12,7 +12,10 @@ type Config struct {
 	MaxLineBytes int
 	MaxEvents    int
 	Timeout      time.Duration
+	HashTimeout  time.Duration
 }
+
+const MaxHashTimeout = 2 * time.Second
 
 func Default() Config {
 	return Config{
@@ -21,6 +24,7 @@ func Default() Config {
 		MaxLineBytes: 65536,
 		MaxEvents:    1000,
 		Timeout:      5 * time.Second,
+		HashTimeout:  MaxHashTimeout,
 	}
 }
 
@@ -41,6 +45,9 @@ func (c Config) Validate() error {
 	}
 	if c.Timeout < 100*time.Millisecond || c.Timeout > 30*time.Second {
 		return fmt.Errorf("config timeout: %w", ErrInvalidConfig)
+	}
+	if c.HashTimeout <= 0 || c.HashTimeout > MaxHashTimeout {
+		return fmt.Errorf("config hash timeout: %w", ErrInvalidConfig)
 	}
 	return nil
 }

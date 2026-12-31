@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -24,6 +25,7 @@ var (
 type ArtifactReader struct {
 	root     *os.Root
 	maxBytes int64
+	reportMu sync.Mutex
 }
 
 func NewArtifactReader(directory string, maxBytes int64) (*ArtifactReader, error) {
@@ -62,28 +64,44 @@ func validArtifact(name string) bool {
 	return true
 }
 
-func (r *ArtifactReader) Read(ctx context.Context, name string) ([]byte, error) {
+// OpenRegular transfers ownership of the open file to the caller.
+func (r *ArtifactReader) OpenRegular(ctx context.Context, name string) (*os.File, int64, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("read artifact: %w", err)
+		return nil, 0, fmt.Errorf("open artifact: %w", err)
 	}
 	if !validArtifact(name) {
-		return nil, ErrInvalidArtifact
+		return nil, 0, ErrInvalidArtifact
 	}
 	f, err := r.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("open artifact: %w", unwrapPath(err))
+		return nil, 0, fmt.Errorf("open artifact: %w", unwrapPath(err))
 	}
-	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("stat artifact: %w", unwrapPath(err))
+		f.Close()
+		return nil, 0, fmt.Errorf("stat artifact: %w", unwrapPath(err))
 	}
 	if !info.Mode().IsRegular() {
-		return nil, ErrNotRegular
+		f.Close()
+		return nil, 0, ErrNotRegular
 	}
 	if info.Size() < 0 || info.Size() > r.maxBytes {
-		return nil, ErrArtifactTooLarge
+		f.Close()
+		return nil, 0, ErrArtifactTooLarge
 	}
+	if err := ctx.Err(); err != nil {
+		f.Close()
+		return nil, 0, fmt.Errorf("open artifact: %w", err)
+	}
+	return f, info.Size(), nil
+}
+
+func (r *ArtifactReader) Read(ctx context.Context, name string) ([]byte, error) {
+	f, _, err := r.OpenRegular(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, r.maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read artifact: %w", unwrapPath(err))

@@ -23,6 +23,7 @@ func TestBoundaries(t *testing.T) {
 		{"MaxLineBytes", 128, 65536, func(c *config.Config, v int64) { c.MaxLineBytes = int(v) }},
 		{"MaxEvents", 1, 1000, func(c *config.Config, v int64) { c.MaxEvents = int(v) }},
 		{"Timeout", int64(100 * time.Millisecond), int64(30 * time.Second), func(c *config.Config, v int64) { c.Timeout = time.Duration(v) }},
+		{"HashTimeout", 1, int64(config.MaxHashTimeout), func(c *config.Config, v int64) { c.HashTimeout = time.Duration(v) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
