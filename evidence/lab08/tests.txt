@@ -1,0 +1,8 @@
+ok  	example.org/auguard/cmd/au-guard	0.018s
+ok  	example.org/auguard/internal/cli	0.006s
+ok  	example.org/auguard/internal/config	(cached)
+ok  	example.org/auguard/internal/events	(cached)
+ok  	example.org/auguard/internal/httpapi	0.510s
+ok  	example.org/auguard/internal/pipeline	(cached)
+ok  	example.org/auguard/internal/providers	(cached)
+ok  	example.org/auguard/internal/tools	(cached)

@@ -1,0 +1,18 @@
+$ GOMAXPROCS=1 bash scripts/check.sh
+ok  	example.org/auguard/cmd/au-guard	0.024s
+ok  	example.org/auguard/internal/cli	0.007s
+ok  	example.org/auguard/internal/config	0.003s
+ok  	example.org/auguard/internal/events	0.003s
+ok  	example.org/auguard/internal/httpapi	0.512s
+ok  	example.org/auguard/internal/pipeline	0.108s
+ok  	example.org/auguard/internal/providers	0.002s
+ok  	example.org/auguard/internal/tools	0.039s
+ok  	example.org/auguard/cmd/au-guard	1.054s
+ok  	example.org/auguard/internal/cli	1.028s
+ok  	example.org/auguard/internal/config	1.009s
+ok  	example.org/auguard/internal/events	1.011s
+ok  	example.org/auguard/internal/httpapi	1.558s
+ok  	example.org/auguard/internal/pipeline	1.170s
+ok  	example.org/auguard/internal/providers	1.009s
+ok  	example.org/auguard/internal/tools	1.053s
+CHECK OK

@@ -1,0 +1,14 @@
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+X-Request-Id: 4bce1ecea4ca2b6ea92dc7ea7bd74afa
+Date: Thu, 31 Dec 2026 19:44:12 GMT
+Content-Length: 16
+
+{"status":"ok"}
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+X-Request-Id: 025fd120965797facb6a37491c742220
+Date: Thu, 31 Dec 2026 19:44:12 GMT
+Content-Length: 66
+
+{"event_id":"evt-001","action":"observe","reason":"low_severity"}
