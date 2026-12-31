@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -12,11 +13,42 @@ import (
 )
 
 type ArtifactReport struct {
-	EventID  string `json:"event_id"`
-	Artifact string `json:"artifact"`
-	Bytes    int    `json:"bytes"`
-	SHA256   string `json:"sha256"`
-	Status   string `json:"status"`
+	EventID    string      `json:"event_id"`
+	Artifact   string      `json:"artifact"`
+	Bytes      int         `json:"bytes"`
+	SHA256     string      `json:"sha256"`
+	Status     string      `json:"status"`
+	Hash       *HashResult `json:"hash_artifact,omitempty"`
+	ResultCode *int        `json:"result_code,omitempty"`
+}
+
+// HashReport updates the existing report only after the external digest is verified.
+func (h *HashArtifact) HashReport(ctx context.Context, event events.Event) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	result, err := h.Run(ctx, event.Artifact)
+	if err != nil {
+		return err
+	}
+	r := h.reader
+	r.reportMu.Lock()
+	defer r.reportMu.Unlock()
+	raw, err := r.Read(ctx, "report.json")
+	if err != nil {
+		return err
+	}
+	var report ArtifactReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return fmt.Errorf("decode report: %w", err)
+	}
+	if report.EventID != event.ID || report.Artifact != result.Path || report.Bytes != int(result.Bytes) || report.SHA256 != result.SHA256 {
+		return errors.New("report does not match artifact")
+	}
+	code := 0
+	report.Hash = &result
+	report.ResultCode = &code
+	return publishReport(ctx, r.root, "report.json", report, r.root.Rename)
 }
 
 func (r *ArtifactReader) WriteReport(ctx context.Context, event events.Event) error {
@@ -52,6 +84,8 @@ func (r *ArtifactReader) writeReport(ctx context.Context, event events.Event, se
 		defer root.Close()
 		name = event.ID + ".json"
 	}
+	r.reportMu.Lock()
+	defer r.reportMu.Unlock()
 	return publishReport(ctx, root, name, report, root.Rename)
 }
 
