@@ -42,15 +42,135 @@ func (s *countingSource) Next(ctx context.Context) (events.Event, error) {
 }
 
 func TestFast(t *testing.T) {
+	checkPoolStats(t, 4, 2, 10)
+}
+
+func TestPoolStats(t *testing.T) {
+	checkPoolStats(t, 8, 1, 500)
+}
+
+func checkPoolStats(t *testing.T, workers, queue, count int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
 	var ids []string
-	stats, err := pipeline.Process(context.Background(), &countingSource{limit: 10}, pipeline.RuleHandler{}, 4, 2, func(d events.Decision) error { ids = append(ids, d.EventID); return nil })
-	if err != nil || stats.Read != 10 || stats.Succeeded != 10 || stats.Rejected != 0 || stats.Failed != 0 || stats.MaxActive < 1 || stats.MaxActive > 4 || len(ids) != 10 {
-		t.Fatal(stats, err, ids)
+	stats, err := pipeline.Process(ctx, &countingSource{limit: count}, pipeline.RuleHandler{}, workers, queue, func(d events.Decision) error {
+		ids = append(ids, d.EventID)
+		return nil
+	})
+	if err != nil || stats.Read != count || stats.Succeeded != count || stats.Rejected != 0 || stats.Failed != 0 || stats.MaxActive < 1 || stats.MaxActive > workers || len(ids) != count {
+		t.Fatal(stats, err, len(ids))
 	}
 	for i, id := range ids {
 		if id != strconv.Itoa(i) {
 			t.Fatal(ids)
 		}
+	}
+}
+
+func TestPoolCancellationDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	exited := make(chan struct{})
+	handler := handlerFunc(func(ctx context.Context, e events.Event) (events.Decision, error) {
+		defer close(exited)
+		<-ctx.Done()
+		return events.Decision{}, ctx.Err()
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := pipeline.Process(ctx, &countingSource{limit: 10}, handler, 1, 1, func(events.Decision) error { return nil })
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pool did not stop after deadline")
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("handler did not finish before Process returned")
+	}
+}
+
+func TestPoolCanceledBeforeStart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < 100; i++ {
+			src := &countingSource{limit: 3}
+			stats, err := pipeline.Process(canceled, src, pipeline.RuleHandler{}, 2, 1, func(events.Decision) error { return nil })
+			if !errors.Is(err, context.Canceled) || stats != (pipeline.Stats{}) || src.count.Load() != 0 {
+				done <- fmt.Errorf("run %d: %+v, %v", i, stats, err)
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+func TestPoolCancelFullQueue(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	started := make(chan struct{})
+	queued := make(chan struct{})
+	exited := make(chan struct{})
+	src := &countingSource{limit: 10}
+	source := sourceFunc(func(ctx context.Context) (events.Event, error) {
+		event, err := src.Next(ctx)
+		if event.ID == "1" {
+			close(queued)
+		}
+		return event, err
+	})
+	handler := handlerFunc(func(ctx context.Context, e events.Event) (events.Decision, error) {
+		close(started)
+		defer close(exited)
+		<-ctx.Done()
+		return events.Decision{}, ctx.Err()
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := pipeline.Process(run, source, handler, 1, 1, func(events.Decision) error { return nil })
+		done <- err
+	}()
+	for _, ready := range []chan struct{}{started, queued} {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) || src.count.Load() != 2 {
+			t.Fatal(err, src.count.Load())
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("worker still running")
 	}
 }
 
@@ -249,7 +369,9 @@ func TestSourceErrors(t *testing.T) {
 func TestHandlerFailure(t *testing.T) {
 	cause := fmt.Errorf("handler failure")
 	handler := handlerFunc(func(context.Context, events.Event) (events.Decision, error) { return events.Decision{}, cause })
-	stats, err := pipeline.Process(context.Background(), &countingSource{limit: 10}, handler, 3, 2, func(events.Decision) error { return nil })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	stats, err := pipeline.Process(ctx, &countingSource{limit: 10}, handler, 3, 2, func(events.Decision) error { return nil })
 	if !errors.Is(err, cause) || stats.Failed != 1 || stats.Succeeded != 0 {
 		t.Fatal(stats, err)
 	}
