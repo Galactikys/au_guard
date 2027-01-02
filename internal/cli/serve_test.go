@@ -35,7 +35,7 @@ func TestServeArguments(t *testing.T) {
 	if err := authn.Init(dir, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if code := Run(context.Background(), []string{"serve", "--addr", listener.Addr().String(), "--tokens-file", filepath.Join(dir, "tokens.json")}, nil, io.Discard, &diag); code != 4 || diag.String() != "cannot bind HTTP listener\n" {
+	if code := Run(context.Background(), []string{"serve", "--addr", listener.Addr().String(), "--tokens-file", filepath.Join(dir, "tokens.json"), "--artifact-root", "testdata/artifacts", "--db", filepath.Join(t.TempDir(), "var", "state.db")}, nil, io.Discard, &diag); code != 4 || diag.String() != "cannot bind HTTP listener\n" {
 		t.Fatal(code, diag.String())
 	}
 }

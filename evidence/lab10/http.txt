@@ -1,0 +1,11 @@
+pending=[1 2] changes=2
+/v1/events 200 {"event_id":"evt-sql-01","action":"observe","reason":"low_severity"}
+/v1/approvals 201 {"id":"747ab12cc8aeac3d24d1e0f162ab603a","actor_id":"student-operator","tool":"mark_reviewed","digest":"9d1f8cc84443beb2c1bba9a83b6a774c216ea77a745d2731f445760912d03ddd","expires_at":"2027-01-02T10:39:16.41339682Z","status":"pending"}
+/v1/approvals/747ab12cc8aeac3d24d1e0f162ab603a/confirm 200 {"status":"confirmed"}
+restart 1
+/v1/events 409 {"error":"duplicate_event"}
+/v1/tools/mark_reviewed 200 {"status":"consumed"}
+restart 2
+/v1/tools/mark_reviewed 200 {"status":"consumed"} true
+/v1/tools/mark_reviewed 409 {"error":"idempotency_conflict"}
+pending=[] changes=0

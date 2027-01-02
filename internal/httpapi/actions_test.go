@@ -12,10 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"context"
 	"example.org/auguard/internal/authn"
 	"example.org/auguard/internal/config"
+	"example.org/auguard/internal/pipeline"
 	"example.org/auguard/internal/policy"
+	"example.org/auguard/internal/store"
 	"example.org/auguard/internal/tools"
+	"path/filepath"
 )
 
 func TestProtectedAPI(t *testing.T) {
@@ -29,7 +33,12 @@ func TestProtectedAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	s := &Server{Artifacts: reader, Hash: hash, Approvals: policy.NewStore(), Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "var", "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{Artifacts: reader, Hash: hash, Store: db, Ingestor: ingestFunc((pipeline.RuleHandler{}).Handle), Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
 	tokens := map[string]string{}
 	for i, role := range []authn.Role{authn.Reader, authn.Operator, authn.Administrator, authn.Operator} {
 		actor := fmt.Sprintf("actor-%d", i)
@@ -71,6 +80,8 @@ func TestProtectedAPI(t *testing.T) {
 	call("actor-0", read, file, 200)
 	call("actor-0", digest, file, 403)
 	call("actor-0", "/v1/events", valid, 403)
+	call("actor-1", "/v1/events", `{"id":"evt-007","kind":"auth","severity":3}`, 200)
+	call("actor-1", "/v1/events", `{"id":"evt-007","kind":"auth","severity":3}`, 409)
 	call("actor-1", digest, file, 200)
 	call("actor-2", digest, file, 200)
 	call("actor-1", digest, `{"path":"alpha.txt","executable":"bad"}`, 400)

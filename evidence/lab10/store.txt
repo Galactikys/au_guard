@@ -1,0 +1,21 @@
+=== RUN   TestMigrations
+    store_test.go:82: foreign_keys=1 busy_timeout=5000 versions=2 dry-run unchanged
+--- PASS: TestMigrations (0.00s)
+=== RUN   TestEventRestart
+    store_test.go:118: SQL payload preserved, events=1 decisions=1 audit=1, restart: observe
+--- PASS: TestEventRestart (0.00s)
+=== RUN   TestRollback
+    store_test.go:136: fail_audit: events=0 decisions=0 audit=0
+--- PASS: TestRollback (0.00s)
+=== RUN   TestApprovalRestart
+    store_test.go:190: restart: confirmed, consumed, replayed=true, reviews=1 audit=2
+--- PASS: TestApprovalRestart (0.00s)
+=== RUN   TestActionRollback
+--- PASS: TestActionRollback (0.00s)
+=== RUN   TestConcurrentAction
+    store_test.go:243: two connections: apply=1 replay=1 audit=1
+--- PASS: TestConcurrentAction (0.00s)
+=== RUN   TestExpiryAndBinding
+--- PASS: TestExpiryAndBinding (0.00s)
+PASS
+ok  	example.org/auguard/internal/store	0.013s

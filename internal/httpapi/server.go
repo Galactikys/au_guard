@@ -18,6 +18,7 @@ import (
 	"example.org/auguard/internal/authn"
 	"example.org/auguard/internal/events"
 	"example.org/auguard/internal/policy"
+	"example.org/auguard/internal/store"
 	"example.org/auguard/internal/tools"
 )
 
@@ -36,7 +37,7 @@ type Readiness interface {
 
 type Server struct {
 	Tokens    []authn.TokenRecord
-	Approvals *policy.Store
+	Store     *store.Store
 	Artifacts *tools.ArtifactReader
 	Hash      *tools.HashArtifact
 	Ingestor  Ingestor
@@ -152,9 +153,6 @@ func limitEvents(limit int, next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) Handler() http.Handler {
-	if s.Approvals == nil {
-		s.Approvals = policy.NewStore()
-	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", method(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -227,7 +225,12 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	decision, err := s.Ingestor.Ingest(r.Context(), ev)
+	if err == nil && s.Store != nil {
+		err = s.Store.RecordEvent(r.Context(), r.Context().Value(requestIDKey{}).(string), w.(*response).actor.ActorID, ev, decision)
+	}
 	switch {
+	case errors.Is(err, store.ErrDuplicateEvent):
+		writeProblem(w, http.StatusConflict, "duplicate_event")
 	case errors.Is(err, context.Canceled) || r.Context().Err() != nil:
 		writeProblem(w, http.StatusRequestTimeout, "request_canceled")
 	case err != nil:

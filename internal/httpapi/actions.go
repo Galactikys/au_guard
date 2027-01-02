@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"unicode/utf8"
 
+	"context"
 	"example.org/auguard/internal/authn"
 	"example.org/auguard/internal/policy"
+	"example.org/auguard/internal/store"
 	"example.org/auguard/internal/tools"
 )
 
@@ -25,6 +27,10 @@ func (s *Server) protectedRoutes(mux *http.ServeMux) {
 			out := w.(*response)
 			out.actor = p
 			out.tool = tool
+			if tool == policy.MarkReviewed && s.Store == nil {
+				writeProblem(w, 503, "unavailable")
+				return
+			}
 			fn(w, r)
 		}))
 		mux.HandleFunc(path, method(http.MethodPost, protected.ServeHTTP))
@@ -107,7 +113,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 422, "invalid_arguments")
 		return
 	}
-	a, err := s.Approvals.Create(out.actor, req.Tool, req.Arguments)
+	a, err := s.Store.CreateApproval(r.Context(), out.actor, req.Tool, req.Arguments)
 	if err != nil {
 		approvalError(w, err)
 		return
@@ -119,6 +125,8 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 
 func approvalError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrIdempotencyConflict):
+		writeProblem(w, 409, "idempotency_conflict")
 	case errors.Is(err, policy.ErrForbidden):
 		writeProblem(w, 403, "forbidden")
 	case errors.Is(err, policy.ErrConflict):
@@ -144,12 +152,12 @@ func approvalID(out *response, id string) bool {
 }
 
 func (s *Server) confirm(w http.ResponseWriter, r *http.Request) {
-	s.transition(w, r, "confirmed", s.Approvals.Confirm)
+	s.transition(w, r, "confirmed", s.Store.ConfirmApproval)
 }
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
-	s.transition(w, r, "cancelled", s.Approvals.Cancel)
+	s.transition(w, r, "cancelled", s.Store.CancelApproval)
 }
-func (s *Server) transition(w http.ResponseWriter, r *http.Request, status string, fn func(authn.Principal, string) error) {
+func (s *Server) transition(w http.ResponseWriter, r *http.Request, status string, fn func(context.Context, authn.Principal, string) error) {
 	out := w.(*response)
 	validID := approvalID(out, r.PathValue("id"))
 	if !policy.CanConfirm(out.actor) {
@@ -163,7 +171,7 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request, status strin
 	if !decodeBody(w, r, &struct{}{}) {
 		return
 	}
-	if err := fn(out.actor, out.approval); err != nil {
+	if err := fn(r.Context(), out.actor, out.approval); err != nil {
 		approvalError(w, err)
 		return
 	}
@@ -196,10 +204,26 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 422, "invalid_arguments")
 		return
 	}
-	if err := s.Approvals.Execute(out.actor, req.ID, out.tool, req.Arguments); err != nil {
+	requestID := r.Context().Value(requestIDKey{}).(string)
+	key := requestID
+	if keys := r.Header.Values("Idempotency-Key"); len(keys) > 0 {
+		if len(keys) != 1 || len(keys[0]) == 0 || len(keys[0]) > 128 {
+			writeProblem(w, 400, "invalid_idempotency_key")
+			return
+		}
+		key = keys[0]
+	}
+	result, err := s.Store.MarkReviewed(r.Context(), out.actor, requestID, key, req.ID, req.Arguments)
+	if err != nil {
 		approvalError(w, err)
 		return
 	}
 	out.outcome = "consumed"
-	writeJSON(w, 200, map[string]string{"status": "consumed"})
+	if result.Replayed {
+		out.outcome = "replayed"
+		w.Header().Set("Idempotency-Replayed", "true")
+	}
+	w.Header().Set("Content-Type", jsonType)
+	w.WriteHeader(200)
+	_, _ = w.Write(result.JSON)
 }

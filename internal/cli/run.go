@@ -13,10 +13,27 @@ import (
 	"example.org/auguard/internal/config"
 	"example.org/auguard/internal/events"
 	"example.org/auguard/internal/pipeline"
+	"example.org/auguard/internal/store"
 )
 
 // Run dispatches a command. Only ingest decisions are written to out.
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
+	if len(args) > 0 && args[0] == "migrate" {
+		flags := flag.NewFlagSet("migrate", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		path := flags.String("db", "./var/state.db", "SQLite database path")
+		dry := flags.Bool("dry-run", false, "show pending migrations")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || !*dry || *path == "" {
+			return 2
+		}
+		versions, err := store.Plan(ctx, *path)
+		if err != nil {
+			fmt.Fprintln(errOut, "cannot inspect database")
+			return 4
+		}
+		fmt.Fprintf(out, "pending=%v changes=%d\n", versions, len(versions))
+		return 0
+	}
 	if len(args) > 1 && args[0] == "token" && args[1] == "init" {
 		flags := flag.NewFlagSet("token init", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)

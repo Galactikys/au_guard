@@ -15,7 +15,23 @@
 | 7 | Безопасный запуск внешнего процесса | [Результаты проверки](https://github.com/Galactikys/au_guard/tree/lab07/evidence/lab07) | [lab07](https://github.com/Galactikys/au_guard/tree/lab07) |
 | 8 | Защищённый HTTP API для приёма событий | [Результаты проверки](https://github.com/Galactikys/au_guard/tree/lab08/evidence/lab08) | [lab08](https://github.com/Galactikys/au_guard/tree/lab08) |
 | 9 | Аутентификация, роли и подтверждение опасных действий | [Результаты проверки](https://github.com/Galactikys/au_guard/tree/lab09/evidence/lab09) | [lab09](https://github.com/Galactikys/au_guard/tree/lab09) |
+| 10 | SQLite, транзакции и долговременный аудит | [Результаты проверки](https://github.com/Galactikys/au_guard/tree/lab10/evidence/lab10) | [lab10](https://github.com/Galactikys/au_guard/tree/lab10) |
 
 ## Проверка проекта
 
 Из корня проекта запустите `bash scripts/check.sh`.
+
+## Локальный запуск ЛР10
+
+Для сборки нужны CGO и GCC. При первой настройке загрузите зависимость командой `go mod download` и создайте токены один раз через `go run ./cmd/au-guard token init --out-dir "$HOME/.config/au_guard"`.
+
+```bash
+mkdir -p -m 700 var
+mkdir -p var/artifacts
+go run ./cmd/au-guard migrate --dry-run --db ./var/state.db
+go run ./cmd/au-guard serve --addr 127.0.0.1:8080 --artifact-root ./var/artifacts --db ./var/state.db --tokens-file "$HOME/.config/au_guard/tokens.json"
+```
+
+Перед отметкой проверки отправьте событие в `/v1/events`. Для повтора `mark_reviewed` передавайте тот же заголовок `Idempotency-Key` от того же оператора с теми же аргументами. Сервер вернёт сохранённый ответ с `Idempotency-Replayed: true`.
+
+Автоматическое удаление событий отключено. Аудит сохраняется, а записи проверки связаны с событиями внешними ключами.
