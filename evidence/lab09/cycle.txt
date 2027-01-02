@@ -1,0 +1,5 @@
+student-operator 201 {"id": "8d6afc2449fae6bb6d8498be48a269c4", "actor_id": "student-operator", "tool": "mark_reviewed", "digest": "5bf59f3d400909d03c125bbc1c6ad95830669b6f5a2c639f63896bff6783ef4e", "expires_at": "2027-01-02T09:48:56.280152478Z", "status": "pending"}
+course-admin 200 {"status": "confirmed"}
+student-operator 200 {"status": "consumed"}
+Concurrent execution: [200, 409]
+Audit: checked, no tokens or arguments

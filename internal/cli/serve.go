@@ -12,9 +12,13 @@ import (
 	"net/netip"
 	"time"
 
+	"example.org/auguard/internal/authn"
+	"example.org/auguard/internal/config"
 	"example.org/auguard/internal/events"
 	"example.org/auguard/internal/httpapi"
 	"example.org/auguard/internal/pipeline"
+	"example.org/auguard/internal/policy"
+	"example.org/auguard/internal/tools"
 )
 
 type ruleService struct {
@@ -44,10 +48,15 @@ func newHTTPServer(ctx context.Context, addr string, handler http.Handler) *http
 
 func serve(ctx context.Context, args []string, errOut io.Writer) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
+	flags.SetOutput(errOut)
+	tokens := flags.String("tokens-file", "", "absolute path to the private token configuration")
 	addr := flags.String("addr", "127.0.0.1:8080", "local address")
 	limit := flags.Int("events-per-second", 0, "local POST limit, 0 disables it")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || *limit < 0 {
+	parseErr := flags.Parse(args)
+	if errors.Is(parseErr, flag.ErrHelp) {
+		return 0
+	}
+	if parseErr != nil || flags.NArg() != 0 || *limit < 0 {
 		fmt.Fprintln(errOut, "invalid arguments")
 		return 2
 	}
@@ -56,8 +65,25 @@ func serve(ctx context.Context, args []string, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "expected 127.0.0.1:port")
 		return 2
 	}
+	records, err := authn.Load(*tokens)
+	if err != nil {
+		fmt.Fprintln(errOut, "invalid token configuration")
+		return 4
+	}
+	reader, err := tools.NewArtifactReader("testdata/artifacts", tools.ArtifactLimit)
+	if err != nil {
+		fmt.Fprintln(errOut, "cannot open artifact root")
+		return 4
+	}
+	defer reader.Close()
+	hash, err := tools.NewHashArtifact(reader, config.Default())
+	if err != nil {
+		fmt.Fprintln(errOut, "cannot initialize hash tool")
+		return 4
+	}
 	core := &ruleService{}
 	api := &httpapi.Server{
+		Tokens: records, Approvals: policy.NewStore(), Artifacts: reader, Hash: hash,
 		Ingestor: core, Readiness: core, EventsPerSecond: *limit,
 		Logger: slog.New(slog.NewJSONHandler(errOut, nil)),
 	}

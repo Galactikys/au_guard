@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"crypto/sha256"
+	"encoding/base64"
+	"example.org/auguard/internal/authn"
 	"example.org/auguard/internal/events"
 )
 
@@ -28,12 +31,19 @@ func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 const valid = `{"id":"evt-001","kind":"auth","severity":2,"message":"private-message"}`
 
+var testToken = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+
+func testHandler(api *Server) http.Handler {
+	api.Tokens = []authn.TokenRecord{{ActorID: "operator", Role: authn.Operator, SHA256: sha256.Sum256([]byte(testToken))}}
+	return api.Handler()
+}
+
 func request(t *testing.T, handler http.Handler, method, path, body, media string, status int, want string) string {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", media)
 	r.Header.Set("X-Request-ID", "client-id")
-	r.Header.Set("Authorization", "private-token")
+	r.Header.Set("Authorization", "Bearer "+testToken)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	if w.Code != status || w.Header().Get("Content-Type") != jsonType || strings.TrimSpace(w.Body.String()) != want {
@@ -68,7 +78,7 @@ func TestRoutes(t *testing.T) {
 			return nil
 		}),
 	}
-	handler := api.Handler()
+	handler := testHandler(api)
 	ids := map[string]bool{}
 	for _, tc := range []struct {
 		method, path, body, want string
@@ -107,7 +117,7 @@ func TestEventRejections(t *testing.T) {
 		calls++
 		return events.Decision{}, nil
 	})}
-	handler := api.Handler()
+	handler := testHandler(api)
 	for _, tc := range []struct {
 		name, body, media, code string
 		status                  int
@@ -175,7 +185,7 @@ func TestProcessingErrors(t *testing.T) {
 		api := &Server{Ingestor: ingestFunc(func(context.Context, events.Event) (events.Decision, error) {
 			return events.Decision{}, tc.err
 		})}
-		request(t, api.Handler(), "POST", "/v1/events", valid, "application/json", tc.status, `{"error":"`+tc.code+`"}`)
+		request(t, testHandler(api), "POST", "/v1/events", valid, "application/json", tc.status, `{"error":"`+tc.code+`"}`)
 	}
 }
 
@@ -183,7 +193,7 @@ func TestLocalRateLimit(t *testing.T) {
 	api := &Server{EventsPerSecond: 1, Ingestor: ingestFunc(func(context.Context, events.Event) (events.Decision, error) {
 		return events.Decision{EventID: "evt-001"}, nil
 	})}
-	handler := api.Handler()
+	handler := testHandler(api)
 	request(t, handler, "POST", "/v1/events", valid, "application/json", 200, `{"event_id":"evt-001","action":"","reason":""}`)
 	request(t, handler, "POST", "/v1/events", valid, "application/json", 429, `{"error":"rate_limited"}`)
 	request(t, handler, "GET", "/healthz", "", "", 200, `{"status":"ok"}`)

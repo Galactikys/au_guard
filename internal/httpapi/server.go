@@ -15,7 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"example.org/auguard/internal/authn"
 	"example.org/auguard/internal/events"
+	"example.org/auguard/internal/policy"
+	"example.org/auguard/internal/tools"
 )
 
 const (
@@ -32,6 +35,10 @@ type Readiness interface {
 }
 
 type Server struct {
+	Tokens    []authn.TokenRecord
+	Approvals *policy.Store
+	Artifacts *tools.ArtifactReader
+	Hash      *tools.HashArtifact
 	Ingestor  Ingestor
 	Readiness Readiness
 	Logger    *slog.Logger
@@ -43,8 +50,14 @@ type requestIDKey struct{}
 
 type response struct {
 	http.ResponseWriter
-	status int
+	status   int
+	actor    authn.Principal
+	tool     policy.Tool
+	approval string
+	outcome  string
 }
+
+func (w *response) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *response) WriteHeader(status int) {
 	w.status = status
@@ -73,8 +86,18 @@ func (s *Server) withRequestID(next http.Handler) http.Handler {
 		if route == "" || route == "/" {
 			route = "unknown"
 		}
+		if out.status == http.StatusUnauthorized {
+			out.outcome = "unauthenticated"
+		}
+		if out.outcome == "" {
+			out.outcome = "ok"
+			if out.status >= 400 {
+				out.outcome = "denied"
+			}
+		}
 		logger.Info("http_request", "request_id", ctx.Value(requestIDKey{}), "route", route,
-			"status", out.status, "duration_ms", time.Since(start).Milliseconds())
+			"status", out.status, "duration_ms", time.Since(start).Milliseconds(),
+			"actor_id", out.actor.ActorID, "role", out.actor.Role, "tool", out.tool, "outcome", out.outcome, "approval_id", out.approval)
 	})
 }
 
@@ -85,6 +108,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeProblem(w http.ResponseWriter, status int, code string) {
+	if out, ok := w.(*response); ok {
+		out.outcome = code
+	}
 	writeJSON(w, status, map[string]string{"error": code})
 }
 
@@ -126,12 +152,15 @@ func limitEvents(limit int, next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) Handler() http.Handler {
+	if s.Approvals == nil {
+		s.Approvals = policy.NewStore()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", method(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}))
 	mux.HandleFunc("/readyz", method(http.MethodGet, s.ready))
-	mux.HandleFunc("/v1/events", method(http.MethodPost, limitEvents(s.EventsPerSecond, s.ingest)))
+	s.protectedRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusNotFound, "not_found")
 	})
@@ -177,21 +206,12 @@ func decodeEvent(raw []byte, max int) (events.Event, error) {
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
-	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || kind != "application/json" {
-		writeProblem(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
+	if !policy.CanIngest(w.(*response).actor) {
+		writeProblem(w, 403, "forbidden")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	defer r.Body.Close()
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		var overflow *http.MaxBytesError
-		if errors.As(err, &overflow) {
-			writeProblem(w, http.StatusRequestEntityTooLarge, "body_too_large")
-		} else {
-			writeProblem(w, http.StatusBadRequest, "bad_json")
-		}
+	raw, ok := readBody(w, r)
+	if !ok {
 		return
 	}
 	ev, err := decodeEvent(raw, maxBody)
@@ -215,4 +235,25 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, decision)
 	}
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || kind != "application/json" {
+		writeProblem(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
+		return nil, false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	defer r.Body.Close()
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var overflow *http.MaxBytesError
+		if errors.As(err, &overflow) {
+			writeProblem(w, http.StatusRequestEntityTooLarge, "body_too_large")
+		} else {
+			writeProblem(w, http.StatusBadRequest, "bad_json")
+		}
+		return nil, false
+	}
+	return raw, true
 }

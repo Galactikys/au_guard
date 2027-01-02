@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 
+	"example.org/auguard/internal/authn"
 	"example.org/auguard/internal/config"
 	"example.org/auguard/internal/events"
 	"example.org/auguard/internal/pipeline"
@@ -16,6 +17,20 @@ import (
 
 // Run dispatches a command. Only ingest decisions are written to out.
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
+	if len(args) > 1 && args[0] == "token" && args[1] == "init" {
+		flags := flag.NewFlagSet("token init", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		dir := flags.String("out-dir", "", "private token directory")
+		if flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *dir == "" {
+			fmt.Fprintln(errOut, "invalid arguments")
+			return 2
+		}
+		if err := authn.Init(*dir, out); err != nil {
+			fmt.Fprintln(errOut, "cannot initialize tokens")
+			return 4
+		}
+		return 0
+	}
 	if len(args) > 0 && args[0] == "serve" {
 		return serve(ctx, args[1:], errOut)
 	}
